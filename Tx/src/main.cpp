@@ -1,42 +1,59 @@
 #include <Arduino.h>
+#include "driver/twai.h"
 
-// GPIO 48 is standard on Espressif DevKitC-1 and YD-ESP32-S3.
-// Change to 38 if your specific board revision wires it to GPIO 38.
-#ifndef RGB_BUILTIN
-#define RGB_BUILTIN 48
-#endif
+#define CAN_TX_PIN GPIO_NUM_17
+#define CAN_RX_PIN GPIO_NUM_18
+#define TX_PERIOD_MS 200
 
-// Brightness limit (0 to 255). 30-50 is plenty bright without blinding you.
-const uint8_t BRIGHTNESS = 40; 
+static uint32_t counter = 0;
 
 void setup() {
     Serial.begin(115200);
-    delay(1500); // Wait for USB CDC connection
+    while (!Serial && millis() < 3000);
 
-    Serial.println("\n--- ESP32-S3 N16R8 Test ---");
-    Serial.printf("Total PSRAM: %d bytes\n", ESP.getPsramSize());
-    Serial.printf("Free PSRAM:  %d bytes\n", ESP.getFreePsram());
-    Serial.printf("Flash Size:  %d bytes\n", ESP.getFlashChipSize());
+    // 1. General configuration: Normal mode, GPIO assignment
+    twai_general_config_t g_config = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_PIN, CAN_RX_PIN, TWAI_MODE_NORMAL);
+    
+    // 2. Timing configuration: 500 kbps bit rate
+    twai_timing_config_t t_config = TWAI_TIMING_CONFIG_500KBITS();
+    
+    // 3. Filter configuration: Accept all incoming frames
+    twai_filter_config_t f_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+
+    // Install and start the TWAI driver
+    if (twai_driver_install(&g_config, &t_config, &f_config) != ESP_OK) {
+        Serial.println("[TX] Failed to install TWAI driver");
+        while (true);
+    }
+
+    if (twai_start() != ESP_OK) {
+        Serial.println("[TX] Failed to start TWAI driver");
+        while (true);
+    }
+
+    Serial.println("[TX] TWAI driver initialized at 500 kbps.");
 }
 
 void loop() {
-    // RED
-    Serial.println("LED: RED");
-    neopixelWrite(RGB_BUILTIN, BRIGHTNESS, 0, 0);
-    delay(500);
+    twai_message_t tx_msg = {};
+    tx_msg.identifier = 0x10A;       // 11-bit standard ID
+    tx_msg.extd = 0;                 // Standard frame format
+    tx_msg.rtr = 0;                  // Data frame (not remote transmission request)
+    tx_msg.data_length_code = 4;     // 4-byte payload (uint32_t)
 
-    // GREEN
-    Serial.println("LED: GREEN");
-    neopixelWrite(RGB_BUILTIN, 0, BRIGHTNESS, 0);
-    delay(500);
+    // Pack 32-bit counter in big-endian byte order
+    tx_msg.data[0] = (counter >> 24) & 0xFF;
+    tx_msg.data[1] = (counter >> 16) & 0xFF;
+    tx_msg.data[2] = (counter >> 8)  & 0xFF;
+    tx_msg.data[3] = counter & 0xFF;
 
-    // BLUE
-    Serial.println("LED: BLUE");
-    neopixelWrite(RGB_BUILTIN, 0, BRIGHTNESS, BRIGHTNESS);
-    delay(500);
+    esp_err_t result = twai_transmit(&tx_msg, pdMS_TO_TICKS(100));
+    if (result == ESP_OK) {
+        Serial.printf("[TX] Sent ID: 0x%03X | Counter: %lu\n", tx_msg.identifier, counter);
+        counter++;
+    } else {
+        Serial.printf("[TX] Transmission failed (err: 0x%X)\n", result);
+    }
 
-    // OFF
-    Serial.println("LED: OFF");
-    neopixelWrite(RGB_BUILTIN, 0, 0, 0);
-    delay(500);
+    delay(TX_PERIOD_MS);
 }

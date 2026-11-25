@@ -37,12 +37,13 @@ void loop() {
     // Forward data: External UART -> USB Serial (Host PC)
     while (ExternalSerial.available()) {
         uint8_t byteReceived = ExternalSerial.read();
-        Serial.write(byteReceived);
+       // Serial.write(byteReceived);
+        ExternalSerial.write("Recived: ");
     }
 
     // Forward data: USB Serial (Host PC) -> External UART
-    while (Serial.available()) {
-        uint8_t byteToSend = Serial.read();
-        ExternalSerial.write(byteToSend);
-    }
+    // while (Serial.available()) {
+    //     uint8_t byteToSend = Serial.read();
+    //     ExternalSerial.write(byteToSend);
+    // }
 }
