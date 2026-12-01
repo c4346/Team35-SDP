@@ -1,21 +1,22 @@
 /* ===== Theme tokens ===== */
 :root {
-  --bg: #F2F0EF  ;
-  --panel: #ffffff;
-  --text: #15181b;
-  --muted: #5f666d;
-  --line: #d8d6d0;
-  --grid: #e4e2dc;
-  --ok: #2a9d4b;                     /* green → --warn amber → --bad red */
-  --mid: #d4b106;                    /* yellow midpoint of the dial gradient */
-  --warn: #b8700a;
-  --bad: #c2332b;
-  --brand: #771010;
-  --c1: #1a6fa0;
-  --c2: #6a4fc4;
-  --c3: #1f8a68;
-  --c4: #9a7420;
-  --brake: #6a4fc4;
+  color-scheme: dark;                /* dark scrollbars & native controls */
+  --bg: #050505;                     /* near-black page */
+  --panel: #0e0e0f;                  /* cards sit just above the page */
+  --text: #ececec;
+  --muted: #8a8f95;
+  --line: #1e1f21;
+  --grid: #1a1b1d;                   /* gauge tracks, empty bars, chart grid */
+  --ok: #34c25a;                     /* green → --warn amber → --bad red */
+  --mid: #e6c419;                    /* yellow midpoint of the dial gradient */
+  --warn: #f0901a;
+  --bad: #ef4438;
+  --brand: #a51c1c;
+  --c1: #3a9ad6;
+  --c2: #8f75e6;
+  --c3: #2fb388;
+  --c4: #c99a33;
+  --brake: #8f75e6;
 
   --font-display: "Barlow Condensed", "Arial Narrow", serif;
   --font-body: Barlow, system-ui, Arial, serif;
@@ -69,7 +70,7 @@ h1 {
   font: 700 22px var(--font-display);
   line-height: 0;                    /* no extra space under the logo image */
 }
-.logo { display: block; height: 40px; width: auto; }
+.logo { display: block; height: 40px; width: auto; filter: invert(1); }  /* black logo → white on dark bg */
 
 .stats {
   display: flex;
