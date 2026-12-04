@@ -1,59 +1,48 @@
 #include <Arduino.h>
 #include "driver/twai.h"
 
-#define CAN_TX_PIN GPIO_NUM_17
-#define CAN_RX_PIN GPIO_NUM_18
-#define TX_PERIOD_MS 200
-
-static uint32_t counter = 0;
+constexpr gpio_num_t CAN_TX_PIN = GPIO_NUM_17;
+constexpr gpio_num_t CAN_RX_PIN = GPIO_NUM_18;
 
 void setup() {
     Serial.begin(115200);
-    while (!Serial && millis() < 3000);
 
-    // 1. General configuration: Normal mode, GPIO assignment
     twai_general_config_t g_config = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_PIN, CAN_RX_PIN, TWAI_MODE_NORMAL);
-    
-    // 2. Timing configuration: 500 kbps bit rate
     twai_timing_config_t t_config = TWAI_TIMING_CONFIG_500KBITS();
-    
-    // 3. Filter configuration: Accept all incoming frames
     twai_filter_config_t f_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
 
-    // Install and start the TWAI driver
     if (twai_driver_install(&g_config, &t_config, &f_config) != ESP_OK) {
-        Serial.println("[TX] Failed to install TWAI driver");
-        while (true);
+        Serial.println("TWAI driver installation failed");
+        while (true) delay(1000);
     }
 
     if (twai_start() != ESP_OK) {
-        Serial.println("[TX] Failed to start TWAI driver");
-        while (true);
+        Serial.println("TWAI driver start failed");
+        while (true) delay(1000);
     }
 
-    Serial.println("[TX] TWAI driver initialized at 500 kbps.");
+    Serial.println("TWAI Receiver initialized.");
 }
 
 void loop() {
-    twai_message_t tx_msg = {};
-    tx_msg.identifier = 0x10A;       // 11-bit standard ID
-    tx_msg.extd = 0;                 // Standard frame format
-    tx_msg.rtr = 0;                  // Data frame (not remote transmission request)
-    tx_msg.data_length_code = 4;     // 4-byte payload (uint32_t)
+    twai_message_t rx_msg;
+    esp_err_t status = twai_receive(&rx_msg, pdMS_TO_TICKS(100));
 
-    // Pack 32-bit counter in big-endian byte order
-    tx_msg.data[0] = (counter >> 24) & 0xFF;
-    tx_msg.data[1] = (counter >> 16) & 0xFF;
-    tx_msg.data[2] = (counter >> 8)  & 0xFF;
-    tx_msg.data[3] = counter & 0xFF;
+    if (status == ESP_OK) {
+        Serial.printf("Received ID: 0x%03X | DLC: %d | Raw: ", rx_msg.identifier, rx_msg.data_length_code);
+        for (int i = 0; i < rx_msg.data_length_code; i++) {
+            Serial.printf("%02X ", rx_msg.data[i]);
+        }
 
-    esp_err_t result = twai_transmit(&tx_msg, pdMS_TO_TICKS(100));
-    if (result == ESP_OK) {
-        Serial.printf("[TX] Sent ID: 0x%03X | Counter: %lu\n", tx_msg.identifier, counter);
-        counter++;
-    } else {
-        Serial.printf("[TX] Transmission failed (err: 0x%X)\n", result);
+        if (!rx_msg.rtr && rx_msg.data_length_code == 4) {
+            uint32_t value = ((uint32_t)rx_msg.data[0] << 24) |
+                             ((uint32_t)rx_msg.data[1] << 16) |
+                             ((uint32_t)rx_msg.data[2] << 8)  |
+                             ((uint32_t)rx_msg.data[3]);
+            Serial.printf("| Decoded Value: %lu", value);
+        }
+        Serial.println();
+    } else if (status != ESP_ERR_TIMEOUT) {
+        Serial.printf("Reception error: %s\n", esp_err_to_name(status));
     }
-
-    delay(TX_PERIOD_MS);
 }
