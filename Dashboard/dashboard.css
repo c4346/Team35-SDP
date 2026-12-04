@@ -52,6 +52,10 @@ button:focus-visible {
   outline: 2px solid var(--ok);
   outline-offset: 2px;
 }
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
 
 /* ===== Header ===== */
 header {
