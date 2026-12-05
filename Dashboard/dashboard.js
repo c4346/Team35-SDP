@@ -22,12 +22,13 @@ const CHANNELS = [
   { key: 'rpm', name: 'Engine speed',  unit: 'rpm', min: 0,  max: 12000, hi: 10500, decimals: 0, big: true },
   { key: 'spd', name: 'Vehicle speed', unit: 'mph', min: 0,  max: 80,               decimals: 0, big: true },
   { key: 'gear', name: 'Gear',         unit: '',    min: 0,  max: 6,                decimals: 0, view: 'gear' },
-  { key: 'tfl', name: 'Front left',    unit: 'psi', min: 0,  max: 40,    lo: 22, hi: 36, decimals: 1, view: 'tyre', pos: 'FL' },
-  { key: 'tfr', name: 'Front right',   unit: 'psi', min: 0,  max: 40,    lo: 22, hi: 36, decimals: 1, view: 'tyre', pos: 'FR' },
-  { key: 'trl', name: 'Rear left',     unit: 'psi', min: 0,  max: 40,    lo: 22, hi: 36, decimals: 1, view: 'tyre', pos: 'RL' },
-  { key: 'trr', name: 'Rear right',    unit: 'psi', min: 0,  max: 40,    lo: 22, hi: 36, decimals: 1, view: 'tyre', pos: 'RR' },
+  { key: 'tyre_fl', name: 'Front left',    unit: 'psi', min: 0,  max: 40,    lo: 22, hi: 36, decimals: 1, view: 'tyre', pos: 'FL' },
+  { key: 'tyre_fr', name: 'Front right',   unit: 'psi', min: 0,  max: 40,    lo: 22, hi: 36, decimals: 1, view: 'tyre', pos: 'FR' },
+  { key: 'tyre_rl', name: 'Rear left',     unit: 'psi', min: 0,  max: 40,    lo: 22, hi: 36, decimals: 1, view: 'tyre', pos: 'RL' },
+  { key: 'tyre_rr', name: 'Rear right',    unit: 'psi', min: 0,  max: 40,    lo: 22, hi: 36, decimals: 1, view: 'tyre', pos: 'RR' },
   { key: 'thr', name: 'Throttle',      unit: '%',   min: 0,  max: 100,              decimals: 0 },
-  { key: 'brk', name: 'Brake pressure', unit: 'psi', min: 0, max: 1200,             decimals: 0, view: 'bar' },
+  { key: 'brake_f', name: 'Brake front', unit: 'bar', min: 0, max: 100,              decimals: 1, view: 'bar' },
+  { key: 'brake_r', name: 'Brake rear',  unit: 'bar', min: 0, max: 100,              decimals: 1, view: 'bar' },
   { key: 'fuel', name: 'Fuel level',   unit: '%',   min: 0,  max: 100,   lo: 15,    decimals: 0, view: 'fuel', big: true },
   { key: 'clt', name: 'Coolant temp',  unit: '°C',  min: 40, max: 130,   hi: 105,   decimals: 0, view: 'trace' },
   { key: 'bat', name: 'Battery',       unit: 'V',   min: 10, max: 14.6,  lo: 11.5,  decimals: 1 },
@@ -173,7 +174,7 @@ $('#gauge-grid').innerHTML =
   }).join('') + TRACE_CHANNELS.map(traceCard).join('');
 
 /* =====================================================================
-   Real side — this part stays when the fake source is swapped for USB
+   Real side — this part stays when the replay is swapped for USB
    ===================================================================== */
 
 const link = {
@@ -250,84 +251,53 @@ function onLine(text) {
 }
 
 /* =====================================================================
-   Fake side — pretends to be the base ESP32 printing one JSON line
-   per CAN frame. Delete this block when a real reader is wired up.
+   Replay side — reads the feed embedded in dashboard.html and plays each line through
+   onLine() at the pace given by its "t" timestamp (ms). Loops at the end.
    ===================================================================== */
 
-const sim = { t: 0, throttle: 0, speed: 0, seq: 0, good: 0, bad: 0, missed: 0, dropped: false };
+const replay = { lines: [], index: 0, timer: null, paused: false };
 
-const toHex = (bytes) => bytes.map((b) => b.toString(16).padStart(2, '0')).join('');
-const pad8 = (bytes) => bytes.concat(Array(8 - bytes.length).fill(0));
-const u16le = (v) => {
-  v = Math.max(0, Math.round(v));
-  return [v & 255, (v >> 8) & 255];
+/** Load feed text, then start playing from the top. */
+function loadFeed(text) {
+  replay.lines = text.split(/\r?\n/).filter((l) => l.trim());
+  replay.index = 0;
+  clearTimeout(replay.timer);
+  playNext();
+}
+
+const lineTime = (line) => {
+  const m = line.match(/"t"\s*:\s*(\d+)/);
+  return m ? Number(m[1]) : null;
 };
 
-/** Emit one frame, randomly simulating CRC failures and missed frames. */
-function emitFrame(id, bytes) {
-  const r = Math.random();
-  if (r < 0.004) { sim.bad++; return; }
-  if (r < 0.007) { sim.missed++; sim.seq++; return; }
+function playNext() {
+  if (replay.paused || !replay.lines.length) return;
 
-  sim.seq++;
-  sim.good++;
-  onLine(JSON.stringify({
-    t: Math.round(performance.now()),
-    seq: sim.seq & 255,
-    id,
-    d: toHex(pad8(bytes)),
-  }));
+  // Loop back to the start when the file ends.
+  if (replay.index >= replay.lines.length) replay.index = 0;
+
+  const line = replay.lines[replay.index++];
+  onLine(line);
+
+  // Wait until the next timestamped line is due; stat lines (no "t") go out immediately.
+  const now = lineTime(line);
+  const next = replay.lines[replay.index];
+  const nextT = next ? lineTime(next) : null;
+  const delay = now != null && nextT != null && nextT >= now ? nextT - now : 0;
+
+  replay.timer = setTimeout(playNext, delay);
 }
 
-function fakeTick() {
-  sim.t += 0.05;
-  const t = sim.t;
-
-  const pedal = 55 + 48 * Math.sin(t * 0.9) + 14 * Math.sin(t * 3.1);
-  sim.throttle = clamp(pedal, 0, 100);
-  const brake = pedal < 10 ? clamp((10 - pedal) * 60 + Math.random() * 25, 0, 1200) : 0;
-  sim.speed += (8 + sim.throttle * 0.62 - sim.speed) * 0.04;
-  sim.speed = Math.max(0, sim.speed - brake * 0.0004);
-
-  // Gear from road speed: N when stopped, then up-shift points in mph.
-  const gear = sim.speed < 1 ? 0 : 1 + [12, 22, 34, 46, 60].filter((s) => sim.speed >= s).length;
-
-  // Fuel burns with throttle; small random slosh on top.
-  sim.fuel = Math.max(0, (sim.fuel ?? 85) - (0.002 + sim.throttle * 0.00006));
-  const fuel = clamp(sim.fuel + (Math.random() - 0.5) * 0.8, 0, 100);
-
-  // Tyres warm up a little; rear-right has a slow leak so the alarm shows.
-  const warm = Math.min(3, t * 0.01);
-  const tyre = (base, leak) => clamp(base + warm - t * leak + (Math.random() - 0.5) * 0.2, 0, 40);
-  const tyres = [tyre(28, 0), tyre(28.4, 0), tyre(27.6, 0), tyre(28, 0.012)];
-
-// these are what make the dials move in a realistic way, they will be removed when the real ESP32 is connected 
-
-  const baseRpm = 1800 + sim.speed * 112;
-  const rpm     = baseRpm + sim.throttle * 14 + Math.random() * 80;
-  const coolant = 82 + Math.min(30, t * 0.03) + sim.throttle * 0.05 + Math.random() * 0.4;
-  const battery = 13.6 - sim.throttle * 0.012 + Math.random() * 0.04;
-  const oil     = 20 + baseRpm * 0.0055 + Math.random() * 1.5;
-
-  emitFrame(0x100, [...u16le(rpm), ...u16le(sim.speed * 10), Math.round(sim.throttle), ...u16le(brake), gear]);
-  emitFrame(0x101, [...u16le((coolant + 40) * 10), ...u16le(battery * 1000), ...u16le(oil * 10)]);
-  emitFrame(0x102, [Math.round(fuel * 2), ...tyres.map((p) => Math.round(p * 5))]);
-}
-
-setInterval(() => {
-  if (!sim.dropped) fakeTick();
-}, 50);
+// The feed is embedded in dashboard.html, so it works opened straight from disk.
+loadFeed($('#feed-file').textContent);
 
 setInterval(() => {
   link.rate = link.frames - link.framesLastSecond;
   link.framesLastSecond = link.frames;
-  if (!sim.dropped) {
-    onLine(JSON.stringify({ stat: { good: sim.good, bad_crc: sim.bad, missed: sim.missed } }));
-  }
 }, 1000);
 
 /* =====================================================================
-   Rendering
+  Rendering
    ===================================================================== */
 
 function drawDials() {
@@ -484,6 +454,8 @@ setInterval(() => {
    ===================================================================== */
 
 $('#drop-link').onclick = () => {
-  sim.dropped = !sim.dropped;
-  $('#drop-link').textContent = sim.dropped ? 'Restore link' : 'Drop link';
+  replay.paused = !replay.paused;
+  $('#drop-link').textContent = replay.paused ? 'Restore link' : 'Drop link';
+  if (replay.paused) clearTimeout(replay.timer);
+  else playNext();
 };
