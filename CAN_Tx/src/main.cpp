@@ -7,6 +7,12 @@ namespace {
 
 constexpr gpio_num_t CAN_TX_PIN = GPIO_NUM_17;
 constexpr gpio_num_t CAN_RX_PIN = GPIO_NUM_18;
+
+// Potentiometer wiper on ADC1_CH3 (GPIO 4: safe from Flash/PSRAM, USB, strapping, and CAN pins)
+constexpr int POT_PIN = 4;
+constexpr float ADC_MAX = 4095.0f;
+constexpr float MAX_RPM = 12000.0f;
+
 constexpr uint32_t SAMPLE_RATE_HZ = 20;
 constexpr uint32_t TICK_PERIOD_MS = 1000 / SAMPLE_RATE_HZ;
 
@@ -15,6 +21,7 @@ struct SimState {
     float throttle = 0.0f;
     float speed = 0.0f;
     float fuel = 85.0f;
+    float rpm_filtered = 0.0f;
 };
 
 SimState sim;
@@ -41,6 +48,26 @@ inline void write_u16_le(uint8_t* dst, float v) {
     uint16_t val = static_cast<uint16_t>(rounded);
     dst[0] = static_cast<uint8_t>(val & 0xFFU);
     dst[1] = static_cast<uint8_t>((val >> 8) & 0xFFU);
+}
+
+float read_pot_rpm_raw() {
+    constexpr int SAMPLES = 8;
+    uint32_t sum = 0;
+    for (int i = 0; i < SAMPLES; ++i) {
+        sum += static_cast<uint32_t>(analogRead(POT_PIN));
+    }
+    const float avg = static_cast<float>(sum) / static_cast<float>(SAMPLES);
+    // Snap near ADC rails so the dial cleanly reaches 0 and MAX_RPM despite ESP32 ADC endpoints.
+    if (avg <= 20.0f) return 0.0f;
+    if (avg >= ADC_MAX - 20.0f) return MAX_RPM;
+    return clampf(((avg - 20.0f) / (ADC_MAX - 40.0f)) * MAX_RPM, 0.0f, MAX_RPM);
+}
+
+float read_pot_rpm() {
+    constexpr float EMA_ALPHA = 0.35f;
+    const float target = read_pot_rpm_raw();
+    sim.rpm_filtered += EMA_ALPHA * (target - sim.rpm_filtered);
+    return sim.rpm_filtered;
 }
 
 bool send_can_frame(uint16_t id, const uint8_t* data, uint8_t dlc) {
@@ -99,11 +126,10 @@ void emit_simulated_telemetry() {
         calc_tyre(28.0f, 0.012f),
     };
 
-    const float base_rpm = 1800.0f + sim.speed * 112.0f;
-    const float rpm = base_rpm + sim.throttle * 14.0f + rand01() * 80.0f;
+    const float rpm = read_pot_rpm();
     const float coolant = 82.0f + fminf(30.0f, t * 0.03f) + sim.throttle * 0.05f + rand01() * 0.4f;
     const float battery = 13.6f - sim.throttle * 0.012f + rand01() * 0.04f;
-    const float oil = 20.0f + base_rpm * 0.0055f + rand01() * 1.5f;
+    const float oil = 20.0f + rpm * 0.0055f + rand01() * 1.5f;
 
     // 0x100: rpm(u16), spd*10(u16), thr(u8), brk(u16), gear(u8) — little-endian
     uint8_t frame_100[8];
@@ -137,6 +163,10 @@ void emit_simulated_telemetry() {
 void setup() {
     Serial.begin(115200);
 
+    analogReadResolution(12);
+    analogSetPinAttenuation(POT_PIN, ADC_11db);
+    sim.rpm_filtered = read_pot_rpm_raw();
+
     twai_general_config_t g_config = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_PIN, CAN_RX_PIN, TWAI_MODE_NORMAL);
     twai_timing_config_t t_config = TWAI_TIMING_CONFIG_500KBITS();
     twai_filter_config_t f_config = TWAI_FILTER_CONFIG_ACCEPT_ALL();
@@ -151,8 +181,8 @@ void setup() {
         while (true) delay(1000);
     }
 
-    Serial.printf("[CAN_Tx] TWAI initialized at 500 kbps, streaming at %lu Hz.\n",
-                  static_cast<unsigned long>(SAMPLE_RATE_HZ));
+    Serial.printf("[CAN_Tx] TWAI initialized at 500 kbps, streaming at %lu Hz (RPM pot on GPIO %d).\n",
+                  static_cast<unsigned long>(SAMPLE_RATE_HZ), POT_PIN);
     next_tick_ms = millis();
     last_log_ms = next_tick_ms;
 }
@@ -170,9 +200,10 @@ void loop() {
 
     if (now - last_log_ms >= 1000) {
         last_log_ms = now;
-        Serial.printf("[CAN_Tx] TX ok=%lu err=%lu rpm_spd=%.1f mph\n",
+        Serial.printf("[CAN_Tx] TX ok=%lu err=%lu rpm=%.0f spd=%.1f mph\n",
                       static_cast<unsigned long>(tx_ok_count),
                       static_cast<unsigned long>(tx_err_count),
+                      sim.rpm_filtered,
                       sim.speed);
     }
 

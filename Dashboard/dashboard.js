@@ -637,7 +637,8 @@ function drawStatusBar() {
   $('#link-dot').style.background = stale ? 'var(--bad)' : 'var(--ok)';
   $('#link-label').textContent = stale ? 'No data' : link.mode === 'live' ? 'Live' : 'Demo';
   $('#frame-rate').textContent = `${link.rate} frames/s`;
-  $('#error-count').textContent = `${link.crcErrors} CRC errors, ${link.missed} missed`;
+  //$('#error-count').textContent = `${link.crcErrors} CRC errors, ${link.missed} missed`;
+  $('#error-count').textContent = `${link.missed} missed`;
   $('#data-age').textContent = link.lastFrameAt ? `${Math.round(age)} ms old` : '—';
 }
 
